@@ -1,0 +1,403 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Pro Cricket Tournament Manager</title>
+  <style>
+    :root {
+      --bg-gradient: linear-gradient(135deg, #0f2027, #203a43, #2c5364);
+      --glass-bg: rgba(255, 255, 255, 0.1);
+      --glass-border: 1px solid rgba(255, 255, 255, 0.2);
+      --highlight: #ffd700;
+      --accent: #1d976c;
+    }
+
+    body {
+      font-family: 'Segoe UI', sans-serif;
+      background: var(--bg-gradient);
+      color: #fff;
+      padding: 20px;
+      margin: 0;
+      min-height: 100vh;
+    }
+
+    /* --- LAYOUT & UTILS --- */
+    h1, h2 { text-align: center; margin: 10px 0; text-shadow: 0 2px 4px rgba(0,0,0,0.5); }
+    
+    .btn {
+      padding: 8px 16px; border: none; border-radius: 4px; cursor: pointer; font-weight: bold;
+      transition: 0.2s; margin: 5px;
+    }
+    .btn-primary { background: var(--accent); color: white; }
+    .btn-danger { background: #ff512f; color: white; }
+    .btn:hover { filter: brightness(1.1); transform: scale(1.05); }
+
+    .top-controls { text-align: center; margin-bottom: 20px; }
+
+    /* --- BRACKET GRID --- */
+    .bracket {
+      display: grid; grid-template-columns: repeat(4, 1fr); gap: 20px;
+      max-width: 1200px; margin: 0 auto; overflow-x: auto; padding-bottom: 20px;
+    }
+    .round { display: flex; flex-direction: column; gap: 40px; justify-content: space-around; }
+    
+    .match {
+      background: var(--glass-bg); backdrop-filter: blur(10px);
+      border: var(--glass-border); border-radius: 12px; padding: 15px;
+      box-shadow: 0 8px 20px rgba(0,0,0,0.3); position: relative;
+      cursor: pointer; transition: transform 0.2s;
+    }
+    .match:hover { transform: translateY(-3px); border-color: var(--accent); }
+    
+    .team-row {
+      display: flex; justify-content: space-between; align-items: center;
+      background: rgba(0,0,0,0.3); margin: 5px 0; padding: 8px; border-radius: 6px;
+    }
+    .team-name { font-weight: bold; font-size: 14px; }
+    .team-score { font-family: monospace; font-size: 16px; color: var(--highlight); }
+
+    .winner-highlight { border-left: 3px solid var(--accent); background: linear-gradient(90deg, rgba(29, 151, 108, 0.3), transparent); }
+
+    /* --- MODAL (POPUP) STYLES --- */
+    .modal-overlay {
+      display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%;
+      background: rgba(0,0,0,0.8); z-index: 1000; justify-content: center; align-items: center;
+    }
+    .modal-content {
+      background: #1a2a33; border: 1px solid #444; width: 90%; max-width: 800px;
+      max-height: 90vh; overflow-y: auto; border-radius: 10px; padding: 20px;
+      box-shadow: 0 0 30px rgba(0,0,0,0.7); animation: slideIn 0.3s ease;
+    }
+    
+    @keyframes slideIn { from {transform: translateY(20px); opacity: 0;} to {transform: translateY(0); opacity: 1;} }
+
+    /* --- TABLES INSIDE MODAL --- */
+    table { width: 100%; border-collapse: collapse; margin-bottom: 20px; background: rgba(0,0,0,0.2); }
+    th, td { padding: 8px; text-align: center; border-bottom: 1px solid rgba(255,255,255,0.1); }
+    th { background: rgba(255,255,255,0.05); color: #aaa; font-size: 0.9em; }
+    
+    input.stat-input {
+      width: 50px; background: transparent; border: 1px solid #555; color: white;
+      text-align: center; padding: 4px; border-radius: 4px;
+    }
+    input.name-input { width: 100%; background: transparent; border: none; color: white; outline: none; }
+
+    .team-section h3 { border-bottom: 2px solid var(--accent); padding-bottom: 5px; margin-top: 20px; }
+
+    /* Responsive */
+    @media (max-width: 900px) { .bracket { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+
+<h1>🏆 Cricket Score Manager</h1>
+<div class="top-controls">
+  <button class="btn btn-primary" onclick="openTeamManager()">👥 Manage Teams & Players</button>
+  <button class="btn btn-danger" onclick="resetTournament()">⚠️ Reset All</button>
+</div>
+
+<div class="bracket" id="bracket-container">
+  </div>
+
+<div id="matchModal" class="modal-overlay">
+  <div class="modal-content">
+    <h2 id="modalTitle">Match Stats</h2>
+    <p style="text-align:center; color:#ccc; font-size:0.9em;">Edit runs/wickets below. Total score updates automatically.</p>
+    
+    <div id="modalBody">
+      </div>
+
+    <div style="text-align: right; margin-top: 20px;">
+      <button class="btn btn-primary" onclick="closeModal()">Save & Close</button>
+    </div>
+  </div>
+</div>
+
+<div id="teamModal" class="modal-overlay">
+  <div class="modal-content">
+    <h2>Manage Squads</h2>
+    <div id="teamList"></div>
+    <div style="text-align: right; margin-top: 20px;">
+      <button class="btn btn-primary" onclick="saveTeamsAndClose()">Save Teams</button>
+    </div>
+  </div>
+</div>
+
+<script>
+  /* ---------------- DATA STRUCTURE ---------------- */
+  // We use a single large object for state
+  const DEFAULT_STATE = {
+    teams: {
+      "Team A": ["Player 1", "Player 2", "Player 3", "Player 4"],
+      "Team B": ["Player 1", "Player 2", "Player 3", "Player 4"],
+      "Team C": ["Player 1", "Player 2", "Player 3", "Player 4"],
+      "Team D": ["Player 1", "Player 2", "Player 3", "Player 4"]
+    },
+    // Which teams are in which match slot?
+    structure: {
+      m1: { t1: "Team A", t2: "Team B", nextWin: "m3", nextLose: "m4", slot: 1 },
+      m2: { t1: "Team C", t2: "Team D", nextWin: "m3", nextLose: "m4", slot: 2 },
+      m3: { t1: "TBD",    t2: "TBD",    nextWin: "m6", nextLose: "m5", slot: 1 },
+      m4: { t1: "TBD",    t2: "TBD",    nextWin: "m5", nextLose: null, slot: 2 },
+      m5: { t1: "TBD",    t2: "TBD",    nextWin: "m6", nextLose: null, slot: 2 },
+      m6: { t1: "TBD",    t2: "TBD",    nextWin: null, nextLose: null, slot: 1 } // Final
+    },
+    // Stats for every match
+    matches: {
+      m1: { t1_score: 0, t2_score: 0, t1_stats: {}, t2_stats: {} },
+      m2: { t1_score: 0, t2_score: 0, t1_stats: {}, t2_stats: {} },
+      m3: { t1_score: 0, t2_score: 0, t1_stats: {}, t2_stats: {} },
+      m4: { t1_score: 0, t2_score: 0, t1_stats: {}, t2_stats: {} },
+      m5: { t1_score: 0, t2_score: 0, t1_stats: {}, t2_stats: {} },
+      m6: { t1_score: 0, t2_score: 0, t1_stats: {}, t2_stats: {} }
+    }
+  };
+
+  let db = JSON.parse(JSON.stringify(DEFAULT_STATE)); // Working Copy
+
+  /* ---------------- INITIALIZATION ---------------- */
+  window.onload = function() {
+    loadData();
+    renderBracket();
+  };
+
+  function loadData() {
+    const saved = localStorage.getItem('cricket_bracket_v1');
+    if (saved) {
+      db = JSON.parse(saved);
+    }
+  }
+
+  function saveData() {
+    localStorage.setItem('cricket_bracket_v1', JSON.stringify(db));
+    renderBracket(); // Re-render overview when data changes
+  }
+
+  /* ---------------- BRACKET LOGIC ---------------- */
+  function renderBracket() {
+    const container = document.getElementById('bracket-container');
+    container.innerHTML = ''; // Clear
+
+    // Define Rounds for Display
+    const layout = [
+      { id: 'r1', name: 'Qualifiers', matches: ['m1', 'm2'] },
+      { id: 'r2', name: 'Semi / Elim', matches: ['m3', 'm4'] },
+      { id: 'r3', name: 'Lower Final', matches: ['m5'] },
+      { id: 'r4', name: 'Grand Final', matches: ['m6'] }
+    ];
+
+    layout.forEach(round => {
+      const roundDiv = document.createElement('div');
+      roundDiv.className = 'round';
+      roundDiv.innerHTML = `<div style="text-align:center; color:#aaa; margin-bottom:-20px;">${round.name}</div>`;
+      
+      round.matches.forEach(mid => {
+        const m = db.structure[mid];
+        const data = db.matches[mid];
+        
+        // Determine Winner Highlighting
+        let t1Class = '', t2Class = '';
+        if (data.t1_score > data.t2_score) t1Class = 'winner-highlight';
+        if (data.t2_score > data.t1_score) t2Class = 'winner-highlight';
+
+        // Create Match Card
+        const matchDiv = document.createElement('div');
+        matchDiv.className = 'match';
+        matchDiv.onclick = () => openMatchModal(mid);
+        matchDiv.innerHTML = `
+          <div class="team-row ${t1Class}">
+            <span class="team-name">${m.t1}</span>
+            <span class="team-score">${data.t1_score}</span>
+          </div>
+          <div class="team-row ${t2Class}">
+            <span class="team-name">${m.t2}</span>
+            <span class="team-score">${data.t2_score}</span>
+          </div>
+          <small style="display:block; text-align:center; margin-top:5px; color:#888;">${mid.toUpperCase()}</small>
+        `;
+        roundDiv.appendChild(matchDiv);
+      });
+      container.appendChild(roundDiv);
+    });
+  }
+
+  /* ---------------- TEAM MANAGER ---------------- */
+  function openTeamManager() {
+    const list = document.getElementById('teamList');
+    list.innerHTML = '';
+    
+    // Only allow editing base teams (Team A, B, C, D) not derived "Winners"
+    const baseTeams = ["Team A", "Team B", "Team C", "Team D"];
+    
+    baseTeams.forEach(tName => {
+      const section = document.createElement('div');
+      section.style.marginBottom = "20px";
+      section.innerHTML = `
+        <h3 style="color:var(--accent)">${tName} Players (Comma Separated)</h3>
+        <textarea id="edit-${tName}" style="width:100%; background:#222; color:white; border:1px solid #555; padding:10px;">${db.teams[tName].join(', ')}</textarea>
+      `;
+      list.appendChild(section);
+    });
+
+    document.getElementById('teamModal').style.display = 'flex';
+  }
+
+  function saveTeamsAndClose() {
+    ["Team A", "Team B", "Team C", "Team D"].forEach(tName => {
+      const val = document.getElementById(`edit-${tName}`).value;
+      db.teams[tName] = val.split(',').map(s => s.trim()).filter(s => s !== "");
+    });
+    saveData();
+    document.getElementById('teamModal').style.display = 'none';
+  }
+
+  /* ---------------- MATCH STATS MODAL ---------------- */
+  let currentMatchId = null;
+
+  function openMatchModal(mid) {
+    currentMatchId = mid;
+    const matchMeta = db.structure[mid];
+    
+    if (matchMeta.t1 === "TBD" || matchMeta.t2 === "TBD") {
+      alert("This match is not ready yet. Previous matches must finish first.");
+      return;
+    }
+
+    document.getElementById('modalTitle').innerText = `${matchMeta.t1} vs ${matchMeta.t2}`;
+    document.getElementById('modalBody').innerHTML = ''; // Clear
+    document.getElementById('matchModal').style.display = 'flex';
+
+    // Render Stats Table for Team 1
+    renderTeamStats(mid, 't1', matchMeta.t1);
+    // Render Stats Table for Team 2
+    renderTeamStats(mid, 't2', matchMeta.t2);
+  }
+
+  function renderTeamStats(mid, teamKey, teamName) {
+    const container = document.getElementById('modalBody');
+    const section = document.createElement('div');
+    section.className = 'team-section';
+    section.innerHTML = `<h3>${teamName} Batting & Bowling</h3>`;
+
+    const table = document.createElement('table');
+    table.innerHTML = `
+      <thead>
+        <tr>
+          <th style="text-align:left">Player Name</th>
+          <th>Runs</th>
+          <th>Balls</th>
+          <th>4s/6s</th>
+          <th>Wickets</th>
+          <th>Overs</th>
+        </tr>
+      </thead>
+      <tbody id="tbody-${mid}-${teamKey}">
+        </tbody>
+    `;
+
+    section.appendChild(table);
+    container.appendChild(section);
+
+    const tbody = section.querySelector('tbody');
+    
+    // Get players. If it's a derived team (Winner M1), find original team stats or names
+    // For simplicity in this text-file version, we look up names from global teams
+    // If team name matches a key in db.teams, use that. Otherwise (dynamic), try to pass through.
+    
+    let players = db.teams[teamName] || [];
+    // If players empty (maybe dynamic name mismatch), ensure we at least show existing stats
+    
+    const statsObj = db.matches[mid][`${teamKey}_stats`];
+
+    // Combine roster with existing stats to make sure everyone is shown
+    const allNames = new Set([...players, ...Object.keys(statsObj)]);
+    
+    allNames.forEach(player => {
+      const pStat = statsObj[player] || { runs:0, balls:0, boundaries:0, wickets:0, overs:0 };
+      
+      const tr = document.createElement('tr');
+      tr.innerHTML = `
+        <td style="text-align:left">${player}</td>
+        <td><input type="number" class="stat-input" value="${pStat.runs}" onchange="updateStat('${mid}', '${teamKey}', '${player}', 'runs', this.value)"></td>
+        <td><input type="number" class="stat-input" value="${pStat.balls}" onchange="updateStat('${mid}', '${teamKey}', '${player}', 'balls', this.value)"></td>
+        <td><input type="number" class="stat-input" value="${pStat.boundaries}" onchange="updateStat('${mid}', '${teamKey}', '${player}', 'boundaries', this.value)"></td>
+        <td><input type="number" class="stat-input" value="${pStat.wickets}" onchange="updateStat('${mid}', '${teamKey}', '${player}', 'wickets', this.value)"></td>
+        <td><input type="number" class="stat-input" value="${pStat.overs}" onchange="updateStat('${mid}', '${teamKey}', '${player}', 'overs', this.value)"></td>
+      `;
+      tbody.appendChild(tr);
+    });
+  }
+
+  function updateStat(mid, teamKey, player, field, value) {
+    const val = parseInt(value) || 0;
+    
+    // Initialize stats object if missing
+    if (!db.matches[mid][`${teamKey}_stats`][player]) {
+      db.matches[mid][`${teamKey}_stats`][player] = { runs:0, balls:0, boundaries:0, wickets:0, overs:0 };
+    }
+
+    // Update Field
+    db.matches[mid][`${teamKey}_stats`][player][field] = val;
+
+    // AUTO-CALCULATE TOTAL SCORE (Sum of all player runs)
+    let totalRuns = 0;
+    const allStats = db.matches[mid][`${teamKey}_stats`];
+    for (let p in allStats) {
+      totalRuns += (allStats[p].runs || 0);
+    }
+    
+    // Update Match Score
+    db.matches[mid][`${teamKey}_score`] = totalRuns;
+
+    // We don't save to LS immediately to keep performance high, wait for "Close".
+    // But we should update variables for bracket logic progression.
+  }
+
+  function closeModal() {
+    // 1. Calculate Winner for the current match
+    const mid = currentMatchId;
+    const mData = db.matches[mid];
+    const mStruct = db.structure[mid];
+
+    // 2. Logic to move winners to next round
+    if (mData.t1_score !== mData.t2_score) {
+      const winnerName = mData.t1_score > mData.t2_score ? mStruct.t1 : mStruct.t2;
+      const loserName = mData.t1_score > mData.t2_score ? mStruct.t2 : mStruct.t1;
+      
+      // Update Next Winner Bracket
+      if (mStruct.nextWin) {
+        const nextM = db.structure[mStruct.nextWin];
+        if (mStruct.slot === 1) nextM.t1 = winnerName;
+        else nextM.t2 = winnerName;
+      }
+      
+      // Update Next Loser Bracket (if exists)
+      if (mStruct.nextLose) {
+        const nextM = db.structure[mStruct.nextLose];
+        if (mStruct.slot === 1) nextM.t1 = loserName;
+        else nextM.t2 = loserName;
+      }
+    }
+
+    saveData(); // Save everything to LocalStorage
+    document.getElementById('matchModal').style.display = 'none';
+  }
+
+  function resetTournament() {
+    if(confirm("Delete all scores and stats?")) {
+      localStorage.removeItem('cricket_bracket_v1');
+      location.reload();
+    }
+  }
+
+  // Close modal if clicking outside
+  window.onclick = function(event) {
+    if (event.target == document.getElementById('matchModal')) {
+      closeModal();
+    }
+  }
+</script>
+
+</body>
+</html>
